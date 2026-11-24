@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user_model.dart';
 import 'app_strings.dart';
 import 'notification_service.dart';
@@ -10,6 +11,11 @@ import 'package:flutter/foundation.dart';
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  /// PIN users sign in anonymously, so the Firebase Auth uid says nothing
+  /// about who they are. Their user doc ID is saved under this key at PIN
+  /// sign-in so the session can be restored on the next app launch.
+  static const String _pinUserKey = 'pin_user_id';
 
   // Current user
   User? get currentUser => _auth.currentUser;
@@ -182,6 +188,14 @@ class AuthService {
       // Create a Firebase Auth session so Storage/Firestore rules work
       await _auth.signInAnonymously();
 
+      // Remember which worker this anonymous session belongs to, so the
+      // app can restore it on the next launch instead of asking for the
+      // PIN again.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_pinUserKey, result.docs.first.id);
+      } catch (_) {}
+
       return UserModel.fromMap(
         result.docs.first.data() as Map<String, dynamic>,
         result.docs.first.id,
@@ -200,8 +214,58 @@ class AuthService {
 
   // Sign out
   Future<void> signOut() async {
+    await _clearPinUser();
     await _auth.signOut();
     AppStrings.onSignOut();
+  }
+
+  Future<void> _clearPinUser() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_pinUserKey);
+    } catch (_) {}
+  }
+
+  /// Restores the signed-in user from the session Firebase keeps on the
+  /// device between app launches. Returns null when nobody is signed in,
+  /// or the account no longer exists (then the stale session is dropped).
+  Future<UserModel?> restoreSession() async {
+    final User? user = _auth.currentUser;
+    if (user == null) return null;
+
+    try {
+      String? docId;
+      if (user.isAnonymous) {
+        final prefs = await SharedPreferences.getInstance();
+        docId = prefs.getString(_pinUserKey);
+      } else {
+        docId = user.uid;
+      }
+      if (docId == null) {
+        // Anonymous session with no saved worker (pre-update sign-in or
+        // cleared storage) — can't tell who it is, back to login.
+        await signOut();
+        return null;
+      }
+
+      final DocumentSnapshot doc = await _db
+          .collection('users')
+          .doc(docId)
+          .get();
+      final data = doc.data();
+      if (data == null) {
+        // Account was deleted — drop the session.
+        await signOut();
+        return null;
+      }
+
+      return UserModel.fromMap(data as Map<String, dynamic>, doc.id);
+    } catch (e) {
+      // Likely offline with nothing cached. Stay signed in and just show
+      // the login screen; signing in again will replace the session.
+      debugPrint('Session restore error: $e');
+      return null;
+    }
   }
 
   // Delete account — removes Firestore doc and Firebase Auth user
@@ -218,6 +282,7 @@ class AuthService {
         // PIN users are anonymous — just sign out
         await _auth.signOut();
       }
+      await _clearPinUser();
       AppStrings.onSignOut();
       NotificationService.cancelClockOutReminder();
 
