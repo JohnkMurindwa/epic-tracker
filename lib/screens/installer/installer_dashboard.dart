@@ -324,7 +324,28 @@ class _InstallerDashboardState extends State<InstallerDashboard>
                         );
                       },
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 4),
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: _resumeDay,
+                        icon: const Icon(
+                          Icons.undo,
+                          size: 18,
+                          color: Colors.black54,
+                        ),
+                        label: Text(
+                          tr(
+                            'Finished by mistake? Resume day',
+                            '¿Terminaste por error? Reanudar el día',
+                          ),
+                          style: const TextStyle(
+                            color: Colors.black54,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     if (_timeEntries.isNotEmpty) _buildTodayEntries(),
                   ]
                   // ─── Active work flow ───────────────────
@@ -1456,6 +1477,34 @@ class _InstallerDashboardState extends State<InstallerDashboard>
   }
 
   Future<void> _finishDay() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('Finish the day?', '¿Terminar el día?')),
+        content: Text(
+          tr(
+            "This wraps up your day — you won't be able to clock back in until tomorrow.",
+            'Esto cierra tu día — no podrás registrar entrada de nuevo hasta mañana.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Cancel', 'Cancelar')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.black87),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(
+              tr('Finish Day', 'Terminar el Día'),
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
     await _firestoreService.completeDayLog(userId: widget.user.id);
     NotificationService.cancelClockOutReminder();
     setState(() => _isDayComplete = true);
@@ -1465,6 +1514,25 @@ class _InstallerDashboardState extends State<InstallerDashboard>
       SnackBar(
         content: Text(
           tr('Day complete! Great work.', '¡Día terminado! Buen trabajo.'),
+        ),
+        backgroundColor: Colors.black87,
+      ),
+    );
+  }
+
+  /// Undo an accidental Finish Day — reopens today's log.
+  Future<void> _resumeDay() async {
+    await _firestoreService.reopenDayLog(userId: widget.user.id);
+    setState(() => _isDayComplete = false);
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          tr(
+            'Day resumed — you can clock in again.',
+            'Día reanudado — puedes registrar entrada de nuevo.',
+          ),
         ),
         backgroundColor: Colors.black87,
       ),

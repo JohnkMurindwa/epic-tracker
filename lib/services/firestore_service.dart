@@ -645,6 +645,24 @@ class FirestoreService {
     }
   }
 
+  /// Reopen a day that was finished by mistake.
+  Future<void> reopenDayLog({required String userId}) async {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+
+    final snapshot = await dailyLogs
+        .where('installer_id', isEqualTo: userId)
+        .where('log_date', isEqualTo: Timestamp.fromDate(todayStart))
+        .limit(1)
+        .get();
+
+    if (snapshot.docs.isNotEmpty) {
+      await _queuedWrite(
+        snapshot.docs.first.reference.update({'is_day_complete': false}),
+      );
+    }
+  }
+
   /// Get today's log for a user.
   Future<Map<String, dynamic>?> getTodaysLog(String userId) async {
     final now = DateTime.now();
